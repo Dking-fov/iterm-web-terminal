@@ -1,0 +1,931 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>iTerm 对话终端</title>
+  <script src="https://fastly.jsdelivr.net/npm/qrcode@1.5.3/build/qrcode.min.js"></script>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --panel: #111827;
+      --panel-2: #172033;
+      --border: #243044;
+      --text: #e5edf8;
+      --muted: #8b9bb2;
+      --blue: #4f8cff;
+      --blue-2: #2f6fe4;
+      --green: #34d399;
+      --yellow: #fbbf24;
+      --red: #fb7185;
+      --user: #1d4ed8;
+      --output: #111827;
+      --shadow: 0 18px 50px rgba(0,0,0,.38);
+      --radius: 16px;
+    }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; margin: 0; }
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font: 15px/1.55 -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC",
+        "Helvetica Neue", Arial, sans-serif;
+      overflow: hidden;
+    }
+    button, textarea, input { font: inherit; }
+    button {
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+      color: var(--text);
+      border-radius: 11px;
+      min-height: 38px;
+      padding: 0 12px;
+      cursor: pointer;
+      transition: transform .08s ease, background .15s ease, border-color .15s ease;
+      -webkit-tap-highlight-color: transparent;
+    }
+    button:active { transform: scale(.97); }
+    button.primary { background: linear-gradient(180deg, var(--blue), var(--blue-2)); border-color: transparent; }
+    button.icon { width: 38px; padding: 0; font-size: 17px; }
+    button.ghost { background: transparent; }
+    button:disabled { opacity: .5; cursor: not-allowed; }
+
+    #app { height: 100dvh; display: flex; }
+
+    .sidebar {
+      width: 310px;
+      flex: 0 0 310px;
+      background: linear-gradient(180deg, #0e1524, #0b111d);
+      border-right: 1px solid var(--border);
+      display: flex;
+      flex-direction: column;
+      z-index: 30;
+    }
+    .brand {
+      padding: 18px 16px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .brand-title { font-weight: 750; letter-spacing: .2px; }
+    .brand-sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
+    .sidebar-actions { display: flex; gap: 8px; padding: 0 14px 12px; }
+    .sidebar-actions button { flex: 1; font-size: 13px; }
+    .session-list { overflow-y: auto; padding: 4px 10px 20px; flex: 1; }
+    .group-label {
+      color: var(--muted);
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: .08em;
+      text-transform: uppercase;
+      padding: 14px 8px 6px;
+    }
+    .session-item {
+      width: 100%;
+      text-align: left;
+      display: block;
+      margin: 4px 0;
+      padding: 10px 11px;
+      border-radius: 13px;
+      border: 1px solid transparent;
+      background: transparent;
+      min-height: auto;
+    }
+    .session-item.active { background: var(--panel-2); border-color: #2c3d5a; }
+    .session-name {
+      display: flex; align-items: center; gap: 8px;
+      font-weight: 650; font-size: 13.5px;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .session-meta {
+      color: var(--muted); font-size: 11.5px; margin-top: 3px;
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: #526179; flex: 0 0 auto; }
+    .dot.live { background: var(--green); box-shadow: 0 0 0 3px rgba(52,211,153,.13); }
+    .empty-side { color: var(--muted); text-align: center; padding: 34px 18px; font-size: 13px; }
+
+    .main { flex: 1; min-width: 0; display: flex; flex-direction: column; background: var(--bg); }
+    .topbar {
+      height: 58px; flex: 0 0 58px;
+      display: flex; align-items: center; gap: 9px;
+      padding: 0 14px;
+      border-bottom: 1px solid var(--border);
+      background: rgba(13,19,32,.86);
+      backdrop-filter: blur(18px);
+      padding-top: env(safe-area-inset-top);
+    }
+    .topbar-title { min-width: 0; flex: 1; }
+    .topbar-title strong { display: block; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .topbar-title span { display: block; color: var(--muted); font-size: 11.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .menu-btn { display: none; }
+
+    .chat {
+      flex: 1; overflow-y: auto;
+      padding: 18px clamp(12px, 3vw, 28px) 12px;
+      scroll-behavior: smooth;
+    }
+    .chat-inner { max-width: 920px; margin: 0 auto; display: flex; flex-direction: column; gap: 14px; }
+    .msg { display: flex; flex-direction: column; max-width: min(86%, 760px); }
+    .msg.user { align-self: flex-end; align-items: flex-end; }
+    .msg.system, .msg.output { align-self: flex-start; width: min(94%, 820px); }
+    .bubble {
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 11px 13px;
+      box-shadow: 0 8px 24px rgba(0,0,0,.16);
+      min-width: 0;
+    }
+    .user .bubble {
+      background: linear-gradient(180deg, #2563eb, #1d4ed8);
+      border-color: rgba(255,255,255,.12);
+      border-bottom-right-radius: 6px;
+      white-space: pre-wrap;
+      word-break: break-word;
+    }
+    .output .bubble, .system .bubble {
+      background: var(--output);
+      border-bottom-left-radius: 6px;
+      width: 100%;
+    }
+    .system .bubble { background: #101827; color: var(--muted); font-size: 13px; }
+    .bubble pre {
+      margin: 0;
+      white-space: pre-wrap;
+      word-break: break-word;
+      overflow-wrap: anywhere;
+      font: 12.5px/1.62 ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+    .msg-meta { color: var(--muted); font-size: 11px; margin: 5px 4px 0; display: flex; gap: 8px; align-items: center; }
+    .badge { border-radius: 999px; padding: 1px 7px; font-weight: 700; font-size: 10.5px; }
+    .badge.ok { background: rgba(52,211,153,.14); color: var(--green); }
+    .badge.err { background: rgba(251,113,133,.14); color: var(--red); }
+    .badge.run { background: rgba(251,191,36,.14); color: var(--yellow); }
+    .msg-actions { display: flex; gap: 6px; margin-top: 7px; }
+    .msg-actions button { min-height: 28px; padding: 0 9px; font-size: 11.5px; border-radius: 8px; }
+    .typing { color: var(--muted); display: inline-flex; gap: 4px; align-items: center; }
+    .typing i { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); animation: pulse 1.2s infinite ease-in-out; }
+    .typing i:nth-child(2) { animation-delay: .15s; }
+    .typing i:nth-child(3) { animation-delay: .3s; }
+    @keyframes pulse { 0%,80%,100% { opacity:.25; transform: translateY(0);} 40% { opacity:1; transform: translateY(-2px);} }
+
+    .composer-wrap {
+      flex: 0 0 auto;
+      border-top: 1px solid var(--border);
+      background: rgba(13,19,32,.94);
+      backdrop-filter: blur(18px);
+      padding: 9px clamp(10px, 3vw, 24px) calc(10px + env(safe-area-inset-bottom));
+    }
+    .composer-inner { max-width: 920px; margin: 0 auto; }
+    .cwd-bar {
+      display: flex; align-items: center; gap: 6px;
+      color: #9fb2cc; font: 11.5px/1.3 ui-monospace, SFMono-Regular, Menlo, monospace;
+      padding: 0 3px 7px; min-width: 0;
+    }
+    .cwd-bar span:last-child {
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap; direction: rtl; text-align: left;
+    }
+    .completion-bar {
+      display: none; gap: 7px; overflow-x: auto; padding-bottom: 8px; scrollbar-width: none;
+    }
+    .completion-bar.show { display: flex; }
+    .completion-bar::-webkit-scrollbar { display: none; }
+    .completion-chip {
+      flex: 0 0 auto; max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      min-height: 30px; padding: 0 10px; font: 12px/1 ui-monospace, Menlo, monospace;
+    }
+    .quick-keys { display: flex; gap: 7px; overflow-x: auto; padding-bottom: 8px; scrollbar-width: none; }
+    .quick-keys::-webkit-scrollbar { display: none; }
+    .quick-keys button { flex: 0 0 auto; min-height: 32px; font-size: 12px; color: #c8d5e8; }
+    .composer { display: flex; gap: 9px; align-items: flex-end; }
+    textarea {
+      flex: 1;
+      resize: none;
+      max-height: 150px;
+      min-height: 44px;
+      border-radius: 15px;
+      border: 1px solid var(--border);
+      background: #0d1422;
+      color: var(--text);
+      padding: 11px 13px;
+      outline: none;
+      font-size: 16px;
+    }
+    textarea:focus { border-color: #3b6fd4; box-shadow: 0 0 0 3px rgba(79,140,255,.13); }
+    .send-btn { min-width: 64px; height: 44px; border-radius: 15px; font-weight: 750; }
+
+    .overlay {
+      position: fixed; inset: 0; z-index: 100;
+      background: rgba(3,7,14,.72);
+      display: none; align-items: center; justify-content: center; padding: 22px;
+      backdrop-filter: blur(8px);
+    }
+    .overlay.show { display: flex; }
+    .modal {
+      width: min(520px, 100%);
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 22px;
+      box-shadow: var(--shadow);
+      padding: 20px;
+    }
+    .modal h2 { margin: 0 0 8px; font-size: 18px; }
+    .modal p { color: var(--muted); margin: 0 0 14px; font-size: 13px; }
+    .modal input {
+      width: 100%; height: 46px; border-radius: 13px; border: 1px solid var(--border);
+      background: #0d1422; color: var(--text); padding: 0 13px; outline: none; font-size: 16px;
+    }
+    .modal-actions { display: flex; justify-content: flex-end; gap: 9px; margin-top: 15px; }
+    #qrCanvas { display: flex; justify-content: center; background: white; padding: 14px; border-radius: 16px; width: fit-content; margin: 0 auto 14px; }
+    #qrCanvas canvas { display: block; }
+    .url-box {
+      font: 11.5px/1.5 ui-monospace, Menlo, monospace;
+      background: #0d1422; border: 1px solid var(--border); border-radius: 12px;
+      padding: 9px 10px; color: #b9c8de; word-break: break-all;
+    }
+    .screen-pre {
+      max-height: 62dvh; overflow: auto; background: #080d16; border: 1px solid var(--border);
+      border-radius: 14px; padding: 12px; white-space: pre-wrap; word-break: break-word;
+      font: 11.5px/1.55 ui-monospace, Menlo, monospace;
+    }
+    .toast {
+      position: fixed; left: 50%; bottom: calc(86px + env(safe-area-inset-bottom));
+      transform: translateX(-50%) translateY(20px);
+      background: #1f2937; border: 1px solid #374151; color: white;
+      padding: 9px 14px; border-radius: 999px; font-size: 13px;
+      opacity: 0; pointer-events: none; transition: .2s ease; z-index: 120;
+      max-width: calc(100vw - 30px); text-align: center;
+    }
+    .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+    .backdrop { display: none; }
+
+    @media (max-width: 820px) {
+      .sidebar {
+        position: fixed; left: 0; top: 0; bottom: 0; width: min(84vw, 330px);
+        transform: translateX(-102%); transition: transform .22s ease;
+        box-shadow: var(--shadow);
+      }
+      .sidebar.open { transform: translateX(0); }
+      .backdrop.show {
+        display: block; position: fixed; inset: 0; background: rgba(0,0,0,.5); z-index: 20;
+      }
+      .menu-btn { display: inline-flex; align-items: center; justify-content: center; }
+      .msg, .msg.system, .msg.output { max-width: 96%; width: 96%; }
+      .chat { padding: 14px 10px 8px; }
+      .topbar { padding-left: 10px; padding-right: 10px; }
+      .hide-mobile { display: none; }
+    }
+  </style>
+</head>
+<body>
+<div id="app">
+  <aside class="sidebar" id="sidebar">
+    <div class="brand">
+      <div>
+        <div class="brand-title">iTerm 对话终端</div>
+        <div class="brand-sub" id="sideSub">正在读取 iTerm tabs…</div>
+      </div>
+      <button class="icon ghost" id="qrBtn" title="手机扫码">▣</button>
+    </div>
+    <div class="sidebar-actions">
+      <button id="newTabBtn">＋ 新建</button>
+      <button id="refreshBtn">刷新</button>
+      <button id="logoutBtn" class="ghost">退出</button>
+    </div>
+    <nav class="session-list" id="sessionList"></nav>
+  </aside>
+  <div class="backdrop" id="backdrop"></div>
+
+  <main class="main">
+    <header class="topbar">
+      <button class="icon menu-btn" id="menuBtn">☰</button>
+      <div class="topbar-title">
+        <strong id="activeTitle">选择一个 iTerm 会话</strong>
+        <span id="activeSub">侧边栏对应 iTerm 窗口 / Tab / 分屏</span>
+      </div>
+      <button class="ghost hide-mobile" id="screenBtn">原始屏幕</button>
+      <button class="ghost" id="activateBtn" title="在 iTerm 中显示">在 iTerm 打开</button>
+    </header>
+
+    <section class="chat" id="chat">
+      <div class="chat-inner" id="chatInner"></div>
+    </section>
+
+    <footer class="composer-wrap">
+      <div class="composer-inner">
+        <div class="cwd-bar" id="cwdBar" title="当前 iTerm 会话工作目录">
+          <span>📁</span><span id="cwdText">未获取路径</span>
+        </div>
+        <div class="completion-bar" id="completionBar"></div>
+        <div class="quick-keys">
+          <button data-key="ctrl-c">Ctrl-C 中断</button>
+          <button data-key="esc">Esc</button>
+          <button id="completeBtn" type="button">Tab 补全</button>
+          <button data-key="up">↑</button>
+          <button data-key="down">↓</button>
+          <button data-key="enter">回车</button>
+        </div>
+        <div class="composer">
+          <textarea id="commandInput" rows="1" placeholder="输入 shell 命令，发送到当前 iTerm Tab…"></textarea>
+          <button class="primary send-btn" id="sendBtn">发送</button>
+        </div>
+      </div>
+    </footer>
+  </main>
+</div>
+
+<div class="overlay" id="loginOverlay">
+  <div class="modal">
+    <h2>登录 iTerm 终端</h2>
+    <p>密码来自服务目录下的 <code>config.json</code>，修改后重启服务生效。</p>
+    <input id="passwordInput" type="password" placeholder="请输入密码" autocomplete="current-password" />
+    <div class="modal-actions">
+      <button class="primary" id="loginBtn">登录</button>
+    </div>
+  </div>
+</div>
+
+<div class="overlay" id="qrOverlay">
+  <div class="modal">
+    <h2>手机访问</h2>
+    <p>手机与电脑连接同一 Wi-Fi，用相机或浏览器扫码。首次需信任自签名证书。</p>
+    <div id="qrCanvas"></div>
+    <div class="url-box" id="lanUrl"></div>
+    <div class="modal-actions">
+      <button class="ghost" id="copyUrlBtn">复制链接</button>
+      <button class="primary" data-close="qrOverlay">关闭</button>
+    </div>
+  </div>
+</div>
+
+<div class="overlay" id="screenOverlay">
+  <div class="modal" style="width:min(860px,100%)">
+    <h2>iTerm 当前可见屏幕</h2>
+    <p>对话模式适合短命令；vim、top、claude 等全屏交互程序建议使用原始屏幕和快捷按键，或直接在 iTerm 中操作。</p>
+    <div class="screen-pre" id="screenPre">加载中…</div>
+    <div class="modal-actions">
+      <button class="ghost" id="screenRefreshBtn">刷新</button>
+      <button class="primary" data-close="screenOverlay">关闭</button>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const state = {
+    sessions: [],
+    activeId: null,
+    messages: {},
+    loadedScreens: new Set(),
+    pollTimer: null,
+    completion: null,
+  };
+
+  function toast(text) {
+    const el = $('toast');
+    el.textContent = text;
+    el.classList.add('show');
+    clearTimeout(el._timer);
+    el._timer = setTimeout(() => el.classList.remove('show'), 2400);
+  }
+
+  function showLogin(message = '') {
+    $('loginOverlay').classList.add('show');
+    const input = $('passwordInput');
+    input.value = '';
+    input.placeholder = message || '请输入密码';
+    setTimeout(() => input.focus(), 50);
+  }
+
+  async function api(path, options = {}) {
+    const headers = Object.assign({}, options.headers || {});
+    if (options.body && !(options.body instanceof FormData)) {
+      headers['Content-Type'] = 'application/json';
+      options.body = JSON.stringify(options.body);
+    }
+    const res = await fetch(path, Object.assign({}, options, {
+      headers,
+      credentials: 'same-origin',
+    }));
+    let data = null;
+    try { data = await res.json(); } catch (_) {}
+    if (res.status === 401) {
+      showLogin();
+      throw new Error((data && data.error) || '未登录');
+    }
+    if (!res.ok) throw new Error((data && data.error) || `请求失败 (${res.status})`);
+    return data;
+  }
+
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined && text !== null) node.textContent = text;
+    return node;
+  }
+
+  function groupSessions(sessions) {
+    const map = new Map();
+    for (const s of sessions) {
+      const key = `${s.window_index}:${s.tab_index}`;
+      if (!map.has(key)) {
+        map.set(key, {
+          key,
+          label: `窗口 ${s.window_index} · Tab ${s.tab_index}`,
+          items: [],
+        });
+      }
+      map.get(key).items.push(s);
+    }
+    return [...map.values()];
+  }
+
+  function renderSidebar() {
+    const list = $('sessionList');
+    list.replaceChildren();
+    $('sideSub').textContent = `${state.sessions.length} 个 iTerm 会话`;
+
+    if (!state.sessions.length) {
+      list.appendChild(el('div', 'empty-side', '没有检测到 iTerm 窗口。\n点击“新建 Tab”启动一个会话。'));
+      return;
+    }
+
+    for (const group of groupSessions(state.sessions)) {
+      list.appendChild(el('div', 'group-label', group.label));
+      for (const s of group.items) {
+        const btn = el('button', 'session-item' + (s.id === state.activeId ? ' active' : ''));
+        const name = el('div', 'session-name');
+        name.appendChild(el('span', 'dot' + (s.processing ? ' live' : '')));
+        name.appendChild(el('span', null, s.name || '未命名'));
+        btn.appendChild(name);
+        btn.appendChild(el('div', 'session-meta', s.tty ? `${s.tty} · 会话 ${s.session_index}` : `会话 ${s.session_index}`));
+        btn.onclick = () => selectSession(s.id);
+        list.appendChild(btn);
+      }
+    }
+  }
+
+  function currentSession() {
+    return state.sessions.find(s => s.id === state.activeId);
+  }
+
+  function renderHeader() {
+    const s = currentSession();
+    if (!s) {
+      $('activeTitle').textContent = '选择一个 iTerm 会话';
+      $('activeSub').textContent = '侧边栏对应 iTerm 窗口 / Tab / 分屏';
+      $('cwdText').textContent = '未选择会话';
+      return;
+    }
+    $('activeTitle').textContent = s.name || '未命名会话';
+    $('activeSub').textContent = `${s.tty || 'iTerm session'} · 窗口 ${s.window_index} / Tab ${s.tab_index}`;
+    $('cwdText').textContent = s.cwd || '路径未知';
+    $('cwdBar').title = s.cwd || '';
+  }
+
+  function messageNode(msg) {
+    const wrap = el('div', 'msg ' + msg.role);
+    const bubble = el('div', 'bubble');
+
+    if (msg.role === 'user') {
+      bubble.textContent = msg.text;
+    } else {
+      const pre = el('pre');
+      if (msg.status === 'running' || msg.status === 'starting') {
+        const typing = el('span', 'typing');
+        typing.appendChild(el('i')); typing.appendChild(el('i')); typing.appendChild(el('i'));
+        pre.appendChild(typing);
+        if (msg.text) pre.appendChild(document.createTextNode('\n' + msg.text));
+      } else {
+        pre.textContent = msg.text || '(无输出)';
+      }
+      bubble.appendChild(pre);
+
+      if (msg.truncated) {
+        bubble.appendChild(el('div', 'msg-meta', '输出较长，当前仅能读取 iTerm 可见区域；可点“原始屏幕”查看。'));
+      }
+
+      const meta = el('div', 'msg-meta');
+      if (msg.status === 'done') {
+        const badge = el('span', 'badge ' + (msg.exit_code === 0 ? 'ok' : 'err'),
+          msg.exit_code === 0 ? '成功' : `退出码 ${msg.exit_code}`);
+        meta.appendChild(badge);
+      } else if (msg.status === 'error') {
+        meta.appendChild(el('span', 'badge err', '错误'));
+      } else if (msg.status === 'timeout') {
+        meta.appendChild(el('span', 'badge run', '仍可能运行中'));
+      } else if (msg.status === 'running' || msg.status === 'starting') {
+        meta.appendChild(el('span', 'badge run', '执行中'));
+      }
+      if (msg.time) meta.appendChild(document.createTextNode(msg.time));
+      if (meta.children.length) wrap.appendChild(meta);
+
+      if (msg.text) {
+        const actions = el('div', 'msg-actions');
+        const copyBtn = el('button', null, '复制输出');
+        copyBtn.onclick = () => {
+          navigator.clipboard.writeText(msg.text).then(() => toast('已复制'));
+        };
+        actions.appendChild(copyBtn);
+        bubble.appendChild(actions);
+      }
+    }
+
+    wrap.appendChild(bubble);
+    return wrap;
+  }
+
+  function renderMessages() {
+    const inner = $('chatInner');
+    inner.replaceChildren();
+    const messages = state.messages[state.activeId] || [];
+    if (!state.activeId) {
+      inner.appendChild(el('div', 'system', '请选择左侧 iTerm Tab，或新建一个 Tab。'));
+    } else if (!messages.length) {
+      inner.appendChild(el('div', 'system', '正在同步当前 iTerm 屏幕…'));
+    }
+    for (const msg of messages) inner.appendChild(messageNode(msg));
+    requestAnimationFrame(() => { $('chat').scrollTop = $('chat').scrollHeight; });
+  }
+
+  function pushMessage(sessionId, msg) {
+    if (!state.messages[sessionId]) state.messages[sessionId] = [];
+    msg.time = new Date().toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+    state.messages[sessionId].push(msg);
+    if (sessionId === state.activeId) renderMessages();
+  }
+
+  function updateMessage(sessionId, index, patch) {
+    const list = state.messages[sessionId];
+    if (!list || !list[index]) return;
+    Object.assign(list[index], patch);
+    if (sessionId === state.activeId) renderMessages();
+  }
+
+  async function loadSessions(selectFirst = false) {
+    try {
+      const data = await api('/api/sessions');
+      state.sessions = data.sessions || [];
+      if (selectFirst && !state.activeId && state.sessions.length) {
+        await selectSession(state.sessions[0].id);
+      }
+      if (state.activeId && !state.sessions.some(s => s.id === state.activeId)) {
+        state.activeId = null;
+        renderHeader();
+        renderMessages();
+      }
+      renderSidebar();
+      renderHeader();
+    } catch (err) {
+      $('sideSub').textContent = '读取失败';
+    }
+  }
+
+  async function selectSession(id) {
+    state.activeId = id;
+    hideCompletions();
+    renderSidebar();
+    renderHeader();
+    renderMessages();
+    closeSidebarMobile();
+
+    if (!state.loadedScreens.has(id)) {
+      state.loadedScreens.add(id);
+      try {
+        const data = await api(`/api/sessions/${encodeURIComponent(id)}/screen`);
+        const screen = data.screen || '';
+        if (screen.trim()) {
+          pushMessage(id, {
+            role: 'system',
+            text: '已接入当前 iTerm 可见屏幕：\n\n' + screen.slice(-12000),
+          });
+        } else {
+          pushMessage(id, { role: 'system', text: '会话已连接。' });
+        }
+      } catch (err) {
+        pushMessage(id, { role: 'system', text: '读取屏幕失败：' + err.message });
+      }
+    }
+  }
+
+  function hideCompletions() {
+    state.completion = null;
+    const bar = $('completionBar');
+    bar.replaceChildren();
+    bar.classList.remove('show');
+  }
+
+  function replaceInputRange(start, end, text) {
+    const input = $('commandInput');
+    const value = input.value;
+    input.value = value.slice(0, start) + text + value.slice(end);
+    const pos = start + text.length;
+    input.focus();
+    input.setSelectionRange(pos, pos);
+    autoGrow();
+  }
+
+  function showCompletionChoices(data) {
+    const bar = $('completionBar');
+    bar.replaceChildren();
+    for (const candidate of data.candidates.slice(0, 30)) {
+      const chip = el('button', 'completion-chip', candidate.trimEnd());
+      chip.type = 'button';
+      chip.onclick = () => applyCompletion(candidate);
+      bar.appendChild(chip);
+    }
+    bar.classList.toggle('show', data.candidates.length > 1);
+  }
+
+  function applyCompletion(candidate) {
+    const completion = state.completion;
+    if (!completion) return;
+    replaceInputRange(completion.start, completion.end, candidate);
+    hideCompletions();
+  }
+
+  async function requestCompletion() {
+    if (!state.activeId) return toast('请先选择 Tab');
+    const input = $('commandInput');
+    const session = currentSession();
+    try {
+      const data = await api(`/api/sessions/${encodeURIComponent(state.activeId)}/complete`, {
+        method: 'POST',
+        body: {
+          text: input.value,
+          cursor: input.selectionStart,
+          cwd: session?.cwd || '',
+        },
+      });
+      if (data.unsupported) {
+        hideCompletions();
+        return toast('远端或无效路径暂不支持本地补全');
+      }
+      if (!data.candidates?.length) {
+        hideCompletions();
+        return toast('没有匹配补全');
+      }
+
+      state.completion = data;
+      if (data.candidates.length === 1) {
+        applyCompletion(data.candidates[0]);
+        return;
+      }
+
+      if (data.common && data.common.length > data.prefix.length) {
+        replaceInputRange(data.start, data.end, data.common);
+        data.end = data.start + data.common.length;
+        state.completion = data;
+      }
+      showCompletionChoices(data);
+    } catch (err) {
+      toast(err.message);
+    }
+  }
+
+  async function sendCommand() {
+    const input = $('commandInput');
+    const command = input.value.trim();
+    if (!command) return;
+    if (!state.activeId) { toast('请先选择或新建 Tab'); return; }
+
+    const sid = state.activeId;
+    input.value = '';
+    hideCompletions();
+    autoGrow();
+
+    pushMessage(sid, { role: 'user', text: command });
+    const msgIndex = (state.messages[sid] || []).length;
+    pushMessage(sid, { role: 'output', status: 'starting', text: '' });
+
+    try {
+      const started = await api(`/api/sessions/${encodeURIComponent(sid)}/exec`, {
+        method: 'POST',
+        body: { command },
+      });
+      pollJob(sid, msgIndex, started.exec_id);
+    } catch (err) {
+      updateMessage(sid, msgIndex, { status: 'error', text: err.message });
+    }
+  }
+
+  async function pollJob(sid, index, execId) {
+    const maxTicks = 600;
+    let ticks = 0;
+    const tick = async () => {
+      ticks += 1;
+      try {
+        const job = await api(`/api/jobs/${execId}`);
+        const patch = {
+          status: job.status,
+          text: job.output || '',
+          exit_code: job.exit_code,
+          truncated: job.truncated,
+        };
+        if (job.error && (job.status === 'error' || job.status === 'timeout')) {
+          patch.text = (job.output ? job.output + '\n\n' : '') + job.error;
+        }
+        updateMessage(sid, index, patch);
+        if (['done', 'error', 'timeout'].includes(job.status)) {
+          loadSessions(false);
+          return;
+        }
+      } catch (err) {
+        updateMessage(sid, index, { status: 'error', text: err.message });
+        return;
+      }
+      if (ticks < maxTicks) setTimeout(tick, 900);
+    };
+    setTimeout(tick, 450);
+  }
+
+  async function sendSpecial(key) {
+    if (!state.activeId) return toast('请先选择 Tab');
+    const map = {
+      'ctrl-c': { text: '\x03', newline: false, path: 'interrupt' },
+      esc: { text: '\x1b', newline: false, path: 'send' },
+      tab: { text: '\t', newline: false, path: 'send' },
+      up: { text: '\x1b[A', newline: false, path: 'send' },
+      down: { text: '\x1b[B', newline: false, path: 'send' },
+      enter: { text: '\r', newline: false, path: 'send' },
+    };
+    const action = map[key];
+    try {
+      if (action.path === 'interrupt') {
+        await api(`/api/sessions/${encodeURIComponent(state.activeId)}/interrupt`, { method: 'POST' });
+      } else {
+        await api(`/api/sessions/${encodeURIComponent(state.activeId)}/send`, {
+          method: 'POST',
+          body: { text: action.text, newline: action.newline },
+        });
+      }
+      toast('已发送按键');
+      setTimeout(refreshRawScreen, 650);
+    } catch (err) { toast(err.message); }
+  }
+
+  async function refreshRawScreen() {
+    if (!state.activeId) return;
+    $('screenPre').textContent = '加载中…';
+    try {
+      const data = await api(`/api/sessions/${encodeURIComponent(state.activeId)}/screen`);
+      $('screenPre').textContent = data.screen || '(空屏幕)';
+    } catch (err) {
+      $('screenPre').textContent = '读取失败：' + err.message;
+    }
+  }
+
+  function openSidebarMobile() {
+    $('sidebar').classList.add('open');
+    $('backdrop').classList.add('show');
+  }
+  function closeSidebarMobile() {
+    $('sidebar').classList.remove('open');
+    $('backdrop').classList.remove('show');
+  }
+
+  function autoGrow() {
+    const input = $('commandInput');
+    input.style.height = 'auto';
+    input.style.height = Math.min(input.scrollHeight, 150) + 'px';
+  }
+
+  async function showQr() {
+    try {
+      const info = await api('/api/connect');
+      $('lanUrl').textContent = info.lan_url;
+      $('qrCanvas').replaceChildren();
+      if (window.QRCode) {
+        const canvas = document.createElement('canvas');
+        $('qrCanvas').appendChild(canvas);
+        QRCode.toCanvas(canvas, info.lan_url, { width: 210, margin: 1 });
+      }
+      $('qrOverlay').classList.add('show');
+    } catch (err) { toast(err.message); }
+  }
+
+  function bindEvents() {
+    $('sendBtn').onclick = sendCommand;
+    $('refreshBtn').onclick = () => loadSessions(false).then(() => toast('已刷新'));
+    $('newTabBtn').onclick = async () => {
+      try {
+        const data = await api('/api/tabs', { method: 'POST' });
+        toast('已新建 Tab');
+        await loadSessions(false);
+        if (data.id) selectSession(data.id);
+      } catch (err) { toast(err.message); }
+    };
+    $('activateBtn').onclick = async () => {
+      if (!state.activeId) return;
+      try {
+        await api(`/api/sessions/${encodeURIComponent(state.activeId)}/activate`, { method: 'POST' });
+        toast('已切换到 iTerm');
+      } catch (err) { toast(err.message); }
+    };
+    $('screenBtn').onclick = () => {
+      $('screenOverlay').classList.add('show');
+      refreshRawScreen();
+    };
+    $('screenRefreshBtn').onclick = refreshRawScreen;
+    $('qrBtn').onclick = showQr;
+    $('copyUrlBtn').onclick = () => {
+      navigator.clipboard.writeText($('lanUrl').textContent).then(() => toast('已复制'));
+    };
+    $('menuBtn').onclick = openSidebarMobile;
+    $('backdrop').onclick = closeSidebarMobile;
+
+    document.querySelectorAll('[data-close]').forEach(btn => {
+      btn.onclick = () => $(btn.dataset.close).classList.remove('show');
+    });
+    document.querySelectorAll('.quick-keys button').forEach(btn => {
+      btn.onclick = () => sendSpecial(btn.dataset.key);
+    });
+
+    $('completeBtn').onclick = requestCompletion;
+    const input = $('commandInput');
+    input.addEventListener('input', () => {
+      hideCompletions();
+      autoGrow();
+    });
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Tab' && !e.isComposing) {
+        e.preventDefault();
+        requestCompletion();
+        return;
+      }
+      if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
+        e.preventDefault();
+        sendCommand();
+      }
+    });
+
+    $('loginBtn').onclick = login;
+    $('passwordInput').addEventListener('keydown', e => {
+      if (e.key === 'Enter') login();
+    });
+    $('logoutBtn').onclick = logout;
+  }
+
+  async function login() {
+    const password = $('passwordInput').value;
+    if (!password) return;
+    try {
+      const res = await fetch('/api/login', {
+        method: 'POST',
+        credentials: 'same-origin',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        $('passwordInput').value = '';
+        $('passwordInput').placeholder = data.error || '登录失败';
+        return;
+      }
+      $('loginOverlay').classList.remove('show');
+      await init();
+    } catch (err) {
+      $('passwordInput').placeholder = '网络错误：' + err.message;
+    }
+  }
+
+  async function logout() {
+    try {
+      await fetch('/api/logout', { method: 'POST', credentials: 'same-origin' });
+    } finally {
+      state.sessions = [];
+      state.activeId = null;
+      state.messages = {};
+      state.loadedScreens = new Set();
+      clearInterval(state.pollTimer);
+      renderSidebar();
+      renderHeader();
+      renderMessages();
+      showLogin();
+    }
+  }
+
+  async function init() {
+    try {
+      await api('/api/health');
+      $('loginOverlay').classList.remove('show');
+      await loadSessions(true);
+      clearInterval(state.pollTimer);
+      state.pollTimer = setInterval(() => loadSessions(false), 4000);
+    } catch (err) {
+      showLogin();
+    }
+  }
+
+  bindEvents();
+  init();
+})();
+</script>
+</body>
+</html>
